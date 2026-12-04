@@ -59,7 +59,8 @@ def main():
         tot["want_f"] += kinds(want, ("start", "stop")); tot["hit_f"] += kinds(hit, ("start", "stop"))
         tot["got_f"] += kinds(got, ("start", "stop"))
         # marks on the right notes, whatever the stroke count
-        anyhit = sum((Counter({t: v for (t, _), v in got.items()}) & Counter({t: v for (t, _), v in want.items()})).values())
+        by_kind = lambda c: sum((Counter({t: v}) for (t, _), v in c.items()), Counter())   # noqa: E731
+        anyhit = sum((by_kind(got) & by_kind(want)).values())
         tot["hit_any"] += anyhit
         tot["notes_lab"] += n_notes; tot["notes_written"] += notes
         print(lf.stem, f"truth {sum(want.values())} written {sum(got.values())} right {sum(hit.values())} "
