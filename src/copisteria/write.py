@@ -15,6 +15,9 @@ Rhythm (COPISTERIA_ONSET=1, the default): each voice's notes are placed at the o
 a voice's durations and tuplets are decoded jointly (Viterbi over 48ths of a quarter) from the model's onset,
 duration and tuplet distributions, so one misread duration does not shift the rest of the bar. COPISTERIA_ONSET=0
 writes the read durations one after another.
+
+Modified from KobiMusic's copisteria (Apache License 2.0): tremolo abbreviations (bTrem / fTrem) are written as
+<tremolo> (_tremolo_notes, _count_tremolos).
 """
 from __future__ import annotations
 
@@ -59,6 +62,15 @@ OCTAVE = {"octave_8a": (1, "down", 8), "octave_8b": (-1, "up", 8), "octave_15a":
 BEAM_LEVEL = {"eighth": 1, "16th": 2, "32nd": 3, "64th": 4, "128th": 5}
 BAR_RIGHT = {"barLine_double": "light-light", "barLine_final": "light-heavy", "barLine_repeat_end": "light-heavy",
              "barLine_dashed": "dashed", "barLine_dotted": "dotted"}
+# tremolo abbreviations. A single-note tremolo (bTrem) is strokes across its note's stem (over or under a stemless
+# head); a two-note tremolo (fTrem) is beams floating between its two notes' stems, and each of the two notes lasts
+# half its written value. The detector's box is the strokes / the floating beams (what Verovio draws for the
+# element: one SMuFL tremolo glyph, the beams); the number of strokes is read off the ink.
+FTREM = ("start", "stop")
+FTREM_TUP = "2/1"               # the two notes of an fTrem: written as time-modification 2:1, as MusicXML does
+TREM_STROKE = 0.28              # the least a stroke is thick on a column, in staff spaces (staff lines are thinner)
+TREM_PERIOD = 0.75              # a stroke and the gap after it, in staff spaces (strokes that run together are split)
+TREM_MAX = 5
 
 
 @dataclass
@@ -92,15 +104,33 @@ class Event:
     onset: float | None = None                      # the model's onset in the bar (quarters) and its confidence
     onset_p: float = 0.0
     dist: dict | None = None                        # the model's onset / tuplet distributions (joint decoding)
+    trem_kind: str = ""                             # a tremolo on it: single (bTrem), start / stop (fTrem)
+    trem: int = 0                                   # its strokes (bTrem) or floating beams (fTrem); 0: not read
+    trem_si: int = -1                               # the tremolo symbol it was read from
+
+
+# families the evidence model never saw real (its training pages had no tremolo abbreviations): its evidence on them
+# is the prior of never having seen one, not a reading of the page, so the detector's own reading stands for them,
+# as it does where the model adds no evidence
+DETECTOR_READS = ("bTrem", "fTrem")
+
+
+def _det_reads(r: dict) -> bool:
+    return _fam(r["cls"].get("det", r["cls"]["v"])) in DETECTOR_READS
+
+
+def _p_real(r: dict) -> float:
+    return r["real"].get("det", r["real"]["p"]) if _det_reads(r) else r["real"]["p"]
 
 
 def _real(rd: Reading, si: int) -> bool:
     r = rd.tok.get(si)
-    return r is not None and r["real"]["p"] >= REAL
+    return r is not None and _p_real(r) >= REAL
 
 
 def _cls(rd: Reading, si: int) -> str:
-    return rd.tok[si]["cls"]["v"]
+    r = rd.tok[si]
+    return r["cls"].get("det", r["cls"]["v"]) if _det_reads(r) else r["cls"]["v"]
 
 
 def _fam(c: str) -> str:
@@ -335,8 +365,10 @@ def _texts_near(texts, box, sp):
     return None
 
 
-def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tuple[list[Event], list, dict]:
-    """The bar's events, plus its directions [(x, kind, payload)] and bar-line marks."""
+def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts,
+            trem_of: dict | None = None) -> tuple[list[Event], list, dict]:
+    """The bar's events, plus its directions [(x, kind, payload)] and bar-line marks. ``trem_of``: note symbol ->
+    (tremolo kind, tremolo symbol), _tremolo_notes."""
     L = rd.layout
     st = L.staves[staff]
     sp = st.sp
@@ -354,7 +386,7 @@ def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tu
     bx0, _, bx1, _ = L.bar_box(staff, bar)
     for s in syms:
         r = rd.tok[s.i]
-        c = r["cls"]["v"]
+        c = _cls(rd, s.i)
         f = _fam(c)
         if f == "note":
             cur = clef
@@ -383,6 +415,8 @@ def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tu
             events.append(Event(x=s.cx, kind="mrest", voice=1, si=s.i))
         elif f in ("mRpt", "multiRpt"):
             marks["repeat_bar"] = True
+        elif f in ("bTrem", "fTrem"):
+            pass                                    # placed on their notes page-wide (_tremolo_notes)
         elif f == "dynam" and c[len("dynam_"):] in DYN:
             dirs.append((s.cx, "dyn", c[len("dynam_"):], s.cy > st.mid))
         elif f == "hairpin" and c in ("hairpin_cres", "hairpin_dim"):
@@ -404,6 +438,11 @@ def _events(rd: Reading, staff: int, bar: int, clef: str, key: int, texts) -> tu
         elif f == "clef" and s.cx > first_x:
             dirs.append((s.cx, "clef", _clef_of_cls(c), None))
     _decode_alters(rd, syms, events, sp)
+    for e in events:                                # the tremolo on each of the bar's notes (_tremolo_notes)
+        if e.kind == "note" and e.si in (trem_of or {}):
+            e.trem_kind, e.trem_si = trem_of[e.si]
+            if e.trem_kind in FTREM:
+                e.tup = FTREM_TUP
     # marks on notes: the nearest note in x (within 1.5 staff spaces)
     for x, kind, c, y in [d for d in dirs if d[1] == "mark"]:
         cands = [e for e in events if e.kind == "note" and abs(e.x - x) < 1.5 * sp]
@@ -467,6 +506,138 @@ def _decode_alters(rd: Reading, syms: list, events: list[Event], sp: float) -> N
             e.accidental = ACCID_XML[kind]
 
 
+TREM_REACH = {"bTrem": 6.0, "fTrem": 7.5}      # how far (staff spaces) a tremolo's box may lie off its notes' heads
+
+
+def _tremolo_notes(rd: Reading) -> dict[int, tuple[str, int]]:
+    """Each tremolo abbreviation's notes, page-wide (a tremolo's box can lie nearer the next staff than its own: the
+    strokes and beams sit along stems, away from the heads): note symbol -> (single / start / stop, tremolo symbol).
+    A bTrem's strokes go to the head whose stem they cross: a head beside them in x (its stem is at one of its
+    edges), at most TREM_REACH off them, the root of a chord first, the nearest. An fTrem's beams go to the two heads
+    whose stems they float between: one at each end of the box (an edge within 1.5 staff spaces of it, the left
+    head left of the box's centre), both on one staff and in one bar, the nearest pair. Each note takes one tremolo,
+    the surest symbols first."""
+    L = rd.layout
+    heads = [s for s in L.syms if s.staff >= 0 and s.fam == "note" and _real(rd, s.i) and
+             _fam(_cls(rd, s.i)) == "note" and rd.tok[s.i].get("grace", {}).get("v", "none") == "none"]
+    trems = sorted((s for s in L.syms if s.fam in ("bTrem", "fTrem") and _real(rd, s.i) and
+                    _cls(rd, s.i) in ("bTrem", "fTrem")), key=lambda s: -_p_real(rd.tok[s.i]))
+    out: dict[int, tuple[str, int]] = {}
+    for t in trems:
+        x0, y0, x1, y1 = t.box
+        kind = _cls(rd, t.i)
+        free = [h for h in heads if h.i not in out]
+        if not free:
+            break
+        sp = L.staves[t.staff if t.staff >= 0 else min(free, key=lambda h: abs(h.cy - t.cy)).staff].sp
+
+        def gap(h):
+            return max(0.0, y0 - h.box[3], h.box[1] - y1) / sp
+
+        def root(h):
+            return rd.tok[h.i].get("chord", 0.0) > 0.5          # a chord member: its root first
+
+        if kind == "bTrem":
+            near = [((root(h), abs(h.cx - t.cx) / sp + 0.2 * gap(h)), h) for h in free
+                    if x0 - 0.5 * sp <= h.box[2] and h.box[0] <= x1 + 0.5 * sp and gap(h) <= TREM_REACH[kind]]
+            if near:
+                out[min(near, key=lambda c: c[0])[1].i] = ("single", t.i)
+            continue
+
+        def ends(x, left):
+            return [(min(abs(h.box[0] - x), abs(h.box[2] - x)) / sp + 0.2 * gap(h) + 2 * root(h), h) for h in free
+                    if (h.cx <= t.cx if left else h.cx >= t.cx) and gap(h) <= TREM_REACH[kind]
+                    and min(abs(h.box[0] - x), abs(h.box[2] - x)) <= 1.5 * sp]
+        pairs = [(ca + cz, a, z) for ca, a in ends(x0, True) for cz, z in ends(x1, False)
+                 if a is not z and a.cx < z.cx and a.staff == z.staff and a.bar == z.bar]
+        if pairs:
+            _, a, z = min(pairs, key=lambda c: c[0])
+            out[a.i], out[z.i] = ("start", t.i), ("stop", t.i)
+    return out
+
+
+def _trem_default(e: Event) -> int:
+    """The strokes a tremolo is taken to have where the ink does not tell: a 32nd's worth of alternation."""
+    return max(1, 3 - BEAM_LEVEL.get(e.typ, 0))
+
+
+def _ink_strokes(mask, xs, y0: float, y1: float, sp: float, skip=()) -> int:
+    """How many tremolo strokes the ink shows down the columns ``xs`` between ``y0`` and ``y1`` (rows inside a
+    ``skip`` range are not looked at): per column, the runs of ink at least TREM_STROKE thick (staff and ledger
+    lines are thinner; a run longer than one stroke is strokes run together, TREM_PERIOD each); the count most
+    columns agree on, the larger on a tie; 0 where no column shows a stroke."""
+    H, W = mask.shape
+    a, b = max(0, int(math.floor(y0))), min(H, int(math.ceil(y1)))
+    if b - a < 2:
+        return 0
+    thick = max(2.0, TREM_STROKE * sp)
+    votes: Counter = Counter()
+    for x in xs:
+        xi = int(round(x))
+        if not 0 <= xi < W:
+            continue
+        col = mask[a:b, xi].astype(bool)
+        for r0, r1 in skip:
+            col[max(0, int(r0) - a):max(0, int(math.ceil(r1)) - a)] = False
+        n, run = 0, 0
+        for v in list(col) + [False]:
+            if v:
+                run += 1
+                continue
+            if run >= thick:
+                n += max(1, round((run + (TREM_PERIOD - 0.5) * sp) / (TREM_PERIOD * sp)))
+            run = 0
+        if n:
+            votes[n] += 1
+    if not votes:
+        return 0
+    return max(votes, key=lambda n: (votes[n], n))
+
+
+def _trem_strokes(mask, kind: str, box, head, stem_dir: str, typ: str, sp: float, skip=()) -> int:
+    """The strokes of one tremolo on the ink (0: none seen). ``kind`` single (a bTrem: ``box`` its strokes, ``head``
+    its note's head box): the columns run beside the stem (the head's right edge for a stem up, its left for a stem
+    down, its centre for a stemless head) through the strokes' box, less the head and the ``skip`` rows (a beam or a
+    flag there); an fTrem: through the middle of its floating beams."""
+    x0, y0, x1, y1 = box
+    if kind != "single":
+        xs = [x0 + f * (x1 - x0) for f in (0.3, 0.4, 0.5, 0.6, 0.7)]
+        return _ink_strokes(mask, xs, y0 - 0.15 * sp, y1 + 0.15 * sp, sp)
+    up = stem_dir == "up" or (stem_dir != "down" and (y0 + y1) / 2 < (head[1] + head[3]) / 2)
+    if typ in ("whole", "breve", "long"):              # no stem: the strokes stand over / under the head
+        stem = (head[0] + head[2]) / 2
+    else:
+        stem = head[2] - 0.05 * sp if up else head[0] + 0.05 * sp
+    xs = [stem + d * sp for d in (-0.4, -0.22, 0.22, 0.4)]
+    skip = [(head[1] - 0.1 * sp, head[3] + 0.1 * sp), *skip]
+    return _ink_strokes(mask, xs, y0 - 0.3 * sp, y1 + 0.3 * sp, sp, skip)
+
+
+def _count_tremolos(rd: Reading, built: list, mask) -> None:
+    """Every tremolo's strokes read off the ink (_trem_strokes, TREM_MAX at most), or _trem_default where the page
+    does not show them (or there is no page). Both notes of an fTrem get its count."""
+    L = rd.layout
+    evs = [e for measures in built for m in measures for st in m["staves"] if st is not None
+           for vv in st["voices"].values() for e in vv if e.trem_kind and e.trem_si >= 0 and e.si >= 0]
+    found: dict[int, int] = {}
+    for e in evs:
+        if e.trem_si in found or e.trem_kind == "stop":
+            continue
+        s = L.syms[e.trem_si]
+        k = L.syms[e.si].staff                            # the note's staff (the tremolo's box may lie by the next)
+        sp = L.staves[k].sp
+        n = 0
+        if mask is not None:
+            h = L.syms[e.si].box
+            skip = [(o.box[1], o.box[3]) for o in L.syms
+                    if o.fam in ("beam", "flag") and o.staff == k and _real(rd, o.i) and
+                    o.box[0] <= h[2] + 0.4 * sp and o.box[2] >= h[0] - 0.4 * sp] if e.trem_kind == "single" else []
+            n = _trem_strokes(mask, e.trem_kind, s.box, h, e.stem, e.typ, sp, skip)
+        found[e.trem_si] = min(TREM_MAX, n) if n else _trem_default(e)
+    for e in evs:
+        e.trem = found.get(e.trem_si, _trem_default(e))
+
+
 def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
             bar_len: Fraction | None = None, score: list | None = None) -> dict[int, list[Event]]:
     """Events per voice, in time order. A chord member (chord head > 0.5) joins the root nearest it in x within
@@ -523,7 +694,7 @@ def _voices(events: list[Event], sp: float, single_staff_part: bool = True,
         for e in evs:
             if e.chord or e.grace != "none":
                 continue
-            if e.tup in ("none", "other"):
+            if e.tup in ("none", "other") or e.trem_kind in FTREM:     # an fTrem's 2:1 is no tuplet bracket
                 close(run)
                 run, nominal, target = [], Fraction(0), None
                 continue
@@ -859,9 +1030,9 @@ def _decode_rhythm(order: list, strict: bool = False, bar_len: Fraction | None =
         return out
 
     def tup_logp(e, t):
-        if e.dist.get("tup") is None:
-            return 0.0 if t == e.tup else math.log(0.05)
         from .vocab import TUPLETS
+        if e.dist.get("tup") is None or t not in TUPLETS:          # (an fTrem's 2:1 is the page's, not the model's)
+            return 0.0 if t == e.tup else math.log(0.05)
         return math.log(max(1e-6, e.dist["tup"][TUPLETS.index(t)]))
 
     def dur48(e, t):
@@ -880,7 +1051,8 @@ def _decode_rhythm(order: list, strict: bool = False, bar_len: Fraction | None =
         over, short = end_logp(evs[0], evs[0].tup)
         return float(np.max(emit(evs[0]) + over + short))
     idx = np.arange(K)
-    choices = [[t for t in dict.fromkeys(TUP_CHOICES + [e.tup]) if t not in ("other",) and dur48(e, t)]
+    choices = [[e.tup] if e.trem_kind in FTREM else
+               [t for t in dict.fromkeys(TUP_CHOICES + [e.tup]) if t not in ("other",) and dur48(e, t)]
                for e in evs]
     score = emit(evs[0]).copy()
     back = []
@@ -1067,6 +1239,10 @@ def _chop(evs: list[Event], cut: Fraction) -> list[Event]:
             cursor += cut if e.kind == "mrest" else e.dur
         out.append(e)
     notes = [e for e in out if e.kind == "note"]
+    paired = {e.trem_si for e in notes if e.trem_kind == "start"} & {e.trem_si for e in notes if e.trem_kind == "stop"}
+    for e in notes:                                          # an fTrem the cut leaves one note of is no tremolo
+        if e.trem_kind in FTREM and e.trem_si not in paired:
+            e.trem_kind = ""
     for d in dropped:
         if d.tie_stop:                                       # its tie's start, now without an end
             for e in reversed(notes):
@@ -1251,6 +1427,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
     plans = _plan_parts(rd)
     texts = texts or []
     place = _align_systems(rd, plans, texts)            # per system: place (in the fullest system) -> staff
+    trem_of = _tremolo_notes(rd)                        # note symbol -> the tremolo on it
     root = ET.Element("score-partwise", version="4.0")
     t_title = title or next((t["text"] for t in texts if t.get("role") == "pgHead_title"), None)
     if t_title:
@@ -1313,9 +1490,11 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
                         first[k_i] = False
                         if opening is not None:
                             state[k_i]["time"] = opening
-                    ev, dirs, marks = _events(rd, staff, j, state[k_i]["clef"], state[k_i]["key"], texts)
+                    ev, dirs, marks = _events(rd, staff, j, state[k_i]["clef"], state[k_i]["key"], texts,
+                                            trem_of)
                     for j2 in bars[1:]:            # two boxes of this staff under one column: one bar
-                        ev2, dirs2, marks2 = _events(rd, staff, j2, state[k_i]["clef"], state[k_i]["key"], texts)
+                        ev2, dirs2, marks2 = _events(rd, staff, j2, state[k_i]["clef"], state[k_i]["key"],
+                                                     texts, trem_of)
                         ev += ev2; dirs += dirs2
                         marks["right"] = marks2["right"] or marks["right"]
                         marks["endings"] += marks2["endings"]
@@ -1382,6 +1561,7 @@ def write(rd: Reading, texts: list[dict] | None = None, title: str | None = None
         from .front import ink_mask
         mask = ink_mask(np.asarray(image.convert("L") if hasattr(image, "convert") else image))
     _attach(rd, built, plans, texts, place, mask)
+    _count_tremolos(rd, built, mask)
 
     # each bar column is as long as most staves make it; a voice running past that is cut there
     bar_ends = _column_lengths(built)
@@ -1683,14 +1863,17 @@ def _note(meas, e: Event, dur: int, voice: int, staff_no, whole_rest: bool = Fal
     techs = [TECH[c] for c in e.marks if c in TECH]
     orns = [ORNAMENT[c] for c in e.marks if c in ORNAMENT]
     ferm = "fermata" in e.marks
-    if nots or arts or techs or ferm or orns:
+    trem = e.kind == "note" and e.trem_kind in ("single",) + FTREM
+    if nots or arts or techs or ferm or orns or trem:
         nn = _sub(ne, "notations")
         for tag, at in nots:
             _sub(nn, tag, **at)
-        if orns:
+        if orns or trem:
             oe = _sub(nn, "ornaments")
             for o_ in orns:
                 _sub(oe, o_)
+            if trem:
+                _sub(oe, "tremolo", e.trem or _trem_default(e), type=e.trem_kind)
         if arts:
             ae = _sub(nn, "articulations")
             for a_ in arts:

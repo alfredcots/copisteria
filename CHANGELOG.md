@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Writer: tremolo abbreviations. A bTrem symbol goes to the note whose stem its strokes cross and an fTrem to the two
+  notes whose stems its beams float between; they are written as `<tremolo type="single|start|stop">`, the strokes
+  counted on the ink, and an fTrem's two notes as time-modification 2:1 (each lasts half its written value). The
+  evidence model never saw a real tremolo (it puts 7-10 nats against every one), so for these two families the
+  detector's own reading stands. The released detectors do not yet find these symbols (bTrem and fTrem had no boxes
+  in their validation set), so this takes effect with a detector that does.
 - Writer: a tie is kept only where the page agrees: a curve between its heads, or nothing against it (#7).
 - Scan: a PDF page set upright by `/Rotate` is read as the page shows it (#5).
 - Writer and front end, choral scores (#2): a part that enters late gives its staves in its first bar; a system that

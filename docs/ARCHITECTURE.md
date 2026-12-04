@@ -161,7 +161,10 @@ Transcription only: every decision was the model's. A symbol is written when its
   stem at its right, a head over it at its left; a beam between the two staves of a keyboard part joins notes of
   both; levels from the note types), slurs (from their corners, across systems), ties,
   articulations, ornaments, fermatas, dynamics, arpeggios, octave lines (the pitches shifted), pedal, segno and coda,
-  bar line styles and repeats, part groups from brackets and braces.
+  bar line styles and repeats, part groups from brackets and braces. Tremolo abbreviations: a bTrem's strokes go to
+  the note whose stem they cross, an fTrem's floating beams to the two notes whose stems they float between (each
+  of those lasts half its written value, time-modification 2:1); the strokes or beams are counted on the ink,
+  in columns beside the stem or between the stems (runs at least 0.28 staff spaces thick, so not staff lines).
 * **Text**, from `<page>.texts.json` when present: OCR text boxes with a role. `pgHead_title`, `pgHead_composer`
   give the title and composer. Part names are decoded: every text could name any part, scored by where it sits
   against that part's staves on any system (it ends 3.5 ± 2.5 staff spaces left of the staff's first symbol, centred
