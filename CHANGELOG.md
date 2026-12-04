@@ -8,6 +8,11 @@
   evidence model never saw a real tremolo (it puts 7-10 nats against every one), so for these two families the
   detector's own reading stands. The released detectors do not yet find these symbols (bTrem and fTrem had no boxes
   in their validation set), so this takes effect with a detector that does.
+- Detector training: `copisteria.detector.synth` makes training pages with tremolos (Verovio renders of MusicXML
+  scores such as PDMX's, bTrem / fTrem written into passages, varied engraving, scan-like degradation), labelled from
+  the SVG with the released labels' conventions and by copista-28m where the SVG has no such box;
+  `copisteria.detector.small.finetune` fine-tunes a released detector on them (frozen BatchNorm, L2 pull toward the
+  released weights, EMA) into a checkpoint the reader takes as `COPISTERIA_DETECTOR=<file>`.
 - Writer: a tie is kept only where the page agrees: a curve between its heads, or nothing against it (#7).
 - Scan: a PDF page set upright by `/Rotate` is read as the page shows it (#5).
 - Writer and front end, choral scores (#2): a part that enters late gives its staves in its first bar; a system that
