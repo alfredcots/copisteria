@@ -201,15 +201,22 @@ def main():
     from ...detect import Detector
     det = Detector(DETECTORS["28m"][0])
     index = (out / "index.jsonl").open("a")
-    made = tried = 0
+    # every score is noted before Verovio sees it, so a run started again (Verovio can crash the process on a
+    # score) goes on past the scores already tried, the one that crashed it among them
+    seen = out / "tried.txt"
+    done = set(seen.read_text().split()) if seen.exists() else set()
+    seen = seen.open("a")
+    made = sum(1 for _ in (out / "labels").glob(f"s{a.seed}_*.json"))
+    tried = 0
     t0 = time.time()
     for path in pool:
         if made >= a.n:
             break
+        if path in done:
+            continue
+        seen.write(path + "\n"); seen.flush()
         tried += 1
         pid = f"s{a.seed}_{made:05d}"
-        if (out / "labels" / f"{pid}.json").exists():
-            made += 1; continue
         try:
             tk = verovio.toolkit()
             pw = rng.choice([1700, 1900, 2100, 2100, 2300, 2500])
@@ -259,7 +266,7 @@ def main():
             index.flush()
             made += 1
             if made % 10 == 0:
-                print(f"{made} pages ({tried} tried) {(time.time() - t0) / made:.1f} s/page", flush=True)
+                print(f"{made} pages ({tried} tried in this run) {(time.time() - t0) / max(1, tried):.1f} s/score", flush=True)
         except Exception as ex:                       # a score Verovio cannot lay out: the next one
             print("skip", Path(path).name, type(ex).__name__, str(ex)[:120], flush=True)
     print(f"done: {made} pages from {tried} scores")
