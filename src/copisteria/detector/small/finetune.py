@@ -5,7 +5,7 @@ other), from the checkpoint's EMA weights at a low learning rate.
   python -m copisteria.detector.small.export index.jsonl DATA data/export --taxonomy models/yolo_v7_taxonomy.json \\
       --min-count 0
   python -m copisteria.detector.small.finetune --weights models/small/v7_obj-recall_best.pt --data data/export \\
-      --out runs/det-trem [--steps 4000] [--lr 1e-4] [--batch 4] [--crop 1024] [--device cuda]
+      --out runs/det-trem [--steps 4000] [--lr 1e-4] [--batch 4] [--crop 1024] [--device cuda|mps|cpu]
 
 Export with ``--min-count 0``: a fine-tuning set is small, and bucketing its rare classes into their family's ``_x``
 would teach the model to call a real note_32nd note_x.
@@ -35,6 +35,14 @@ import torch
 
 from . import models as M
 from .data import CropDataset, PageDataset, collate, load_meta, render_targets
+
+
+def _device():
+    if torch.cuda.is_available():
+        return "cuda"
+    if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():     # Apple silicon
+        return "mps"
+    return "cpu"
 
 
 def _freeze_bn(model):
@@ -102,7 +110,7 @@ def main(argv=None):
     ap.add_argument("--ema", type=float, default=0.999)
     ap.add_argument("--val-every", type=int, default=500)
     ap.add_argument("--val-limit", type=int, default=None, help="val pages scored (all by default)")
-    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--device", default=_device(), help="cuda, mps (Apple silicon) or cpu; the first there is")
     ap.add_argument("--threads", type=int, default=0, help="torch CPU threads (0: torch's default)")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--focus", default="bTrem,fTrem", help="classes reported apart in validation")
@@ -113,6 +121,7 @@ def main(argv=None):
     random.seed(a.seed); torch.manual_seed(a.seed)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     dev = torch.device(a.device)
+    print("device:", dev, flush=True)
 
     ck = torch.load(a.weights, map_location="cpu", weights_only=False)
     classes = ck["classes"]
