@@ -1,0 +1,1 @@
+"""Synthetic training pages for the detector: Verovio renders of MusicXML scores, with tremolo abbreviations\nwritten in, labelled from the SVG and, where the SVG does not give the released labels' boxes, by copista-28m."""

@@ -22,6 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest"]
+synth = ["verovio", "cairosvg"]   # copisteria.detector.synth: training pages for the detector
 
 [tool.setuptools.packages.find]
 where = ["src"]
