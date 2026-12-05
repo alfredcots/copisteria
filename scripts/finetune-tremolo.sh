@@ -79,10 +79,12 @@ say "5/7 export"
 
 OUT="$WORK/ft-$DETECTOR"
 CKPT="$OUT/copista-$DETECTOR-trem.pt"
-say "6/7 fine-tune $DETECTOR, $STEPS steps (log: $OUT/log.jsonl)"
+say "6/7 fine-tune $DETECTOR, $STEPS steps (log: $OUT.log, $OUT/log.jsonl)"
+# written to a file, not through a pipe: a fine-tune killed from outside leaves its DataLoader workers behind holding
+# a pipe open, and the script would wait on it for ever
 if [ ! -f "$CKPT" ]; then
   "$PY" -m copisteria.detector.small.finetune --weights "$WEIGHTS" --data "$WORK/export" --out "$OUT" \
-    --steps "$STEPS" --val-every 1000 ${DEVICE:+--device "$DEVICE"} 2>&1 | grep --line-buffered -v "^\[Warning\]" | tee -a "$OUT.log"
+    --steps "$STEPS" --val-every 1000 ${DEVICE:+--device "$DEVICE"} >> "$OUT.log" 2>&1
   cp "$OUT/best.pt" "$CKPT"
 fi
 
