@@ -82,7 +82,7 @@ CKPT="$OUT/copista-$DETECTOR-trem.pt"
 say "6/7 fine-tune $DETECTOR, $STEPS steps (log: $OUT/log.jsonl)"
 if [ ! -f "$CKPT" ]; then
   "$PY" -m copisteria.detector.small.finetune --weights "$WEIGHTS" --data "$WORK/export" --out "$OUT" \
-    --steps "$STEPS" --val-every 1000 ${DEVICE:+--device "$DEVICE"} 2>&1 | grep -v "^\[Warning\]" | tee -a "$OUT.log"
+    --steps "$STEPS" --val-every 1000 ${DEVICE:+--device "$DEVICE"} 2>&1 | grep --line-buffered -v "^\[Warning\]" | tee -a "$OUT.log"
   cp "$OUT/best.pt" "$CKPT"
 fi
 
