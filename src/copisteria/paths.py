@@ -24,6 +24,16 @@ def detector() -> tuple[Path, str]:
     return p, p.stem
 
 
+TREMOLO_CLASSES = ("bTrem", "fTrem")
+
+
+def tremolo_detector() -> Path | None:
+    """A second detector the tremolo abbreviations are taken from (COPISTERIA_TREMOLO_DETECTOR = a weights file of the
+    same taxonomy, e.g. a fine-tune that finds them), the rest of the page staying the main detector's; None: unset."""
+    name = os.environ.get("COPISTERIA_TREMOLO_DETECTOR")
+    return Path(name) if name else None
+
+
 def require(path: str | Path) -> Path:
     """``path`` if the weights file is there; otherwise a FileNotFoundError that says where they come from, instead
     of the traceback torch.load gives for a missing file."""

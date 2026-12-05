@@ -18,8 +18,9 @@ def _note_tok(cls, pos=0):
             "tup": {"v": "none"}, "alter": {"v": 0}, "grace": {"v": "none"}, "chord": 0.0, "tie": 0.0}
 
 
-def _write(dets, image=None):
-    """One staff (staff space 10 px, lines at y 100-140), every detection read as the detector has it."""
+def _write(dets, image=None, conf=None):
+    """One staff (staff space 10 px, lines at y 100-140), every detection read as the detector has it (``conf``:
+    class -> the detector's confidence in it, 1 for the rest)."""
     L = front.build(dets, 300, 300)
     tok = {}
     for s in L.syms:
@@ -29,7 +30,8 @@ def _write(dets, image=None):
         elif s.fam in ("note", "rest"):
             tok[s.i] = _note_tok(s.cls)
         else:
-            tok[s.i] = {"real": REAL, "cls": {"v": s.cls}}
+            c = (conf or {}).get(s.cls, 1.0)
+            tok[s.i] = {"real": {"p": c, "det": c, "ev": 0}, "cls": {"v": s.cls}}
     xml = write.write(Reading(layout=L, tok=tok), image=image)
     return ET.fromstring(xml.split("\n", 2)[2])
 
@@ -46,9 +48,9 @@ def _tremolos(root):
 def test_a_btrem_goes_to_the_note_whose_stem_it_crosses():
     xs = (40, 80, 120, 160)
     dets = staff_row(100, [0, 200]) + [det("meterSig_4_4", (10, 100, 20, 140))] + [_head(x) for x in xs]
-    dets.append(det("bTrem", (79, 86, 91, 100)))                    # across the second note's stem (x 85), over it
+    dets.append(det("bTrem", (79, 76, 91, 100)))                    # across the second note's stem (x 85), over it
     root = _write(dets)
-    assert _tremolos(root) == [None, ("single", "3"), None, None]     # no page: a quarter's default, three strokes
+    assert _tremolos(root) == [None, ("single", "3"), None, None]     # no page: as many as its box is tall for
     assert [n.findtext("duration") for n in root.findall(".//note")] == ["1"] * 4    # it does not change the time
 
 
@@ -105,3 +107,25 @@ def test_a_cut_that_leaves_one_note_of_an_ftrem_drops_the_tremolo():
     z = E(x=20, kind="note", typ="half", dur=Fraction(1), trem_kind="stop", trem_si=7, tup=write.FTREM_TUP)
     out = write._chop([E(x=0, kind="note", typ="half", dur=Fraction(2)), a, z], Fraction(3))
     assert len(out) == 2 and out[1] is a and a.trem_kind == ""
+
+
+def test_a_btrems_box_checks_the_ink():
+    assert [write._box_strokes((0, 0, 10, h), 10) for h in (10, 17, 24, 31, 60)] == [1, 2, 3, 4, 4]
+    assert write._btrem_strokes(5, 3) == 3          # a stem run into the strokes on a coarse scan: the box's count
+    assert write._btrem_strokes(4, 3) == 4 and write._btrem_strokes(2, 3) == 2      # within one: the ink's
+    assert write._btrem_strokes(0, 2) == 2          # no ink seen: the box's
+
+
+def test_a_lone_ftrem_over_a_head_is_a_single_tremolo():
+    dets = staff_row(100, [0, 200]) + [det("meterSig_4_4", (10, 100, 20, 140)), _head(60, "whole"), _head(140, "whole")]
+    dets.append(det("fTrem", (54, 80, 66, 104)))                    # beams over the first whole note, no second note
+    root = _write(dets)
+    assert _tremolos(root) == [("single", "3"), None]
+    assert root.find(".//time-modification") is None                # a bTrem keeps its note's value
+
+
+def test_a_tremolo_needs_the_detectors_confidence():
+    dets = staff_row(100, [0, 200]) + [det("meterSig_4_4", (10, 100, 20, 140)), _head(80),
+                                      det("bTrem", (79, 76, 91, 100))]
+    assert _tremolos(_write(dets, conf={"bTrem": 0.42})) == [("single", "3")]
+    assert _tremolos(_write(dets, conf={"bTrem": 0.2})) == [None]

@@ -19,17 +19,50 @@ from pathlib import Path
 from . import read, view, write
 from .revise import read_revised
 
-from .paths import DETECTORS, EVIDENCE, REPO as ROOT, detector
+from .paths import DETECTORS, EVIDENCE, REPO as ROOT, TREMOLO_CLASSES, detector, tremolo_detector
 
 
 def detections(png: Path, want_size: bool = False):
-    """The page's v7 detections (``want_size``: and the input size they were read at)."""
+    """The page's v7 detections (``want_size``: and the input size they were read at). With a tremolo detector
+    (COPISTERIA_TREMOLO_DETECTOR) the page's bTrem / fTrem are that detector's, read at the same size and cached
+    under its own tag, and every other symbol the main detector's: a fine-tune that learnt the tremolos on
+    synthetic pages finds them without its drift on the other classes reaching the page."""
+    dets, imgsz = _main_detections(png)
+    trem = tremolo_detector()
+    if trem is not None:
+        dets = [d for d in dets if d["cls"] not in TREMOLO_CLASSES] + \
+               [d for d in _detections_at(png, trem, imgsz) if d["cls"] in TREMOLO_CLASSES]
+    return (dets, imgsz) if want_size else dets
+
+
+_TREM_DET: dict = {}
+
+
+def _detections_at(png: Path, weights: Path, imgsz: int) -> list:
+    """``weights``'s detections of the page at input size ``imgsz``, cached as
+    <stem>.dets_<weights' stem>_<imgsz>.json."""
+    out = png.with_name(f"{png.stem}.dets_{weights.stem}_{imgsz}.json")
+    if out.exists():
+        return json.loads(out.read_text())
+    from PIL import Image
+
+    from .detect import Detector
+    if weights not in _TREM_DET:
+        _TREM_DET[weights] = Detector(weights)
+    det = _TREM_DET[weights]
+    arr, s = det.prepare(Image.open(png), imgsz)
+    dets = det.run_array(arr, s)
+    out.write_text(json.dumps(dets))
+    return dets
+
+
+def _main_detections(png: Path):
+    """(the main detector's detections of the page, the input size they were read at)."""
     tag = detector()[1]
     cached = sorted(png.parent.glob(f"{png.stem}.dets_{tag}_*.json"))
     size = lambda path: int(path.stem.rsplit("_", 1)[1])                               # noqa: E731
     if len(cached) == 1:
-        d = json.loads(cached[0].read_text())
-        return (d, size(cached[0])) if want_size else d
+        return json.loads(cached[0].read_text()), size(cached[0])
     if cached:                       # several sizes cached: the one whose staff space sat nearest the detector's
         from PIL import Image
         from .detect import TARGET_SP, measure_space
@@ -44,7 +77,7 @@ def detections(png: Path, want_size: bool = False):
             return abs(sp * size(path) / long_side - TARGET_SP), d, size(path)
 
         _, d, imgsz = min((gap(p) for p in cached), key=lambda t: t[0])
-        return (d, imgsz) if want_size else d
+        return d, imgsz
     from .vision.page.scan import from_png
     from .vision.page.staves import find_staves
 
@@ -65,7 +98,7 @@ def detections(png: Path, want_size: bool = False):
         arr, s = det.prepare(im, imgsz)
         dets = det.run_array(arr, s)
     png.with_name(f"{png.stem}.dets_{tag}_{imgsz}.json").write_text(json.dumps(dets))
-    return (dets, imgsz) if want_size else dets
+    return dets, imgsz
 
 
 _DET: list = []
@@ -141,10 +174,14 @@ def main(argv=None):
     ap.add_argument("--out", default="out")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--detector", choices=sorted(DETECTORS), help="the symbol detector: 28m (default) or 2m (or COPISTERIA_DETECTOR)")
+    ap.add_argument("--tremolo-detector", help="a detector checkpoint the tremolo abbreviations are taken from, the "
+                    "rest staying the main detector's (or COPISTERIA_TREMOLO_DETECTOR)")
     a = ap.parse_args(argv)
+    import os
     if a.detector:
-        import os
         os.environ["COPISTERIA_DETECTOR"] = a.detector
+    if a.tremolo_detector:
+        os.environ["COPISTERIA_TREMOLO_DETECTOR"] = a.tremolo_detector
     pngs = [Path(p) for p in a.pages]
     if a.pdf:
         from .vision.page.scan import from_pdf

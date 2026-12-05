@@ -2,7 +2,8 @@
 evidence model and the writer; the <tremolo> marks written are compared with the page's truth (its labels' bTrem /
 fTrem and their strokes), and the notes written with the notes labelled.
 
-    COPISTERIA_DETECTOR=... python -m copisteria.detector.synth.e2e OUT_DIR LABELS.json [LABELS.json ...]
+    COPISTERIA_DETECTOR=... [COPISTERIA_TREMOLO_DETECTOR=...] python -m copisteria.detector.synth.e2e OUT_DIR \
+        LABELS.json [LABELS.json ...]
 """
 import json
 import sys
@@ -13,7 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from ... import read, write
-from ...paths import EVIDENCE, detector
+from ...paths import EVIDENCE, detector, tremolo_detector
 from ...pipeline import detections
 from ...revise import read_revised
 
@@ -21,7 +22,7 @@ from ...revise import read_revised
 def main():
     out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
     model = read.load_model(str(EVIDENCE))
-    tag = detector()[1]
+    tag = detector()[1] + (f"+{tremolo_detector().stem}" if tremolo_detector() else "")
     tot = Counter()
     for lf in sys.argv[2:]:
         lf = Path(lf)

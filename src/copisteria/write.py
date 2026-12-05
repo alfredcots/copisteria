@@ -65,12 +65,19 @@ BAR_RIGHT = {"barLine_double": "light-light", "barLine_final": "light-heavy", "b
 # tremolo abbreviations. A single-note tremolo (bTrem) is strokes across its note's stem (over or under a stemless
 # head); a two-note tremolo (fTrem) is beams floating between its two notes' stems, and each of the two notes lasts
 # half its written value. The detector's box is the strokes / the floating beams (what Verovio draws for the
-# element: one SMuFL tremolo glyph, the beams); the number of strokes is read off the ink.
+# element: one SMuFL tremolo glyph, the beams); the number of strokes is read off the ink, and a bTrem's checked
+# against its box's height.
 FTREM = ("start", "stop")
 FTREM_TUP = "2/1"               # the two notes of an fTrem: written as time-modification 2:1, as MusicXML does
 TREM_STROKE = 0.28              # the least a stroke is thick on a column, in staff spaces (staff lines are thinner)
 TREM_PERIOD = 0.75              # a stroke and the gap after it, in staff spaces (strokes that run together are split)
-TREM_MAX = 5
+TREM_MAX = 4
+# a bTrem's box is (TREM_BOX_BASE + TREM_BOX_STEP * strokes) staff spaces tall (Verovio's SMuFL glyphs, the boxes the
+# detector learnt: 1.0, 1.7, 2.4, 3.1 for one to four strokes)
+TREM_BOX_BASE, TREM_BOX_STEP = 0.3, 0.7
+# the detector's confidence a tremolo needs (below REAL: on a scan the strokes come out at 0.4-0.6 where they are
+# real, the false ones on runs of beams at under 0.2)
+TREM_REAL = 0.35
 
 
 @dataclass
@@ -520,8 +527,9 @@ def _tremolo_notes(rd: Reading) -> dict[int, tuple[str, int]]:
     L = rd.layout
     heads = [s for s in L.syms if s.staff >= 0 and s.fam == "note" and _real(rd, s.i) and
              _fam(_cls(rd, s.i)) == "note" and rd.tok[s.i].get("grace", {}).get("v", "none") == "none"]
-    trems = sorted((s for s in L.syms if s.fam in ("bTrem", "fTrem") and _real(rd, s.i) and
-                    _cls(rd, s.i) in ("bTrem", "fTrem")), key=lambda s: -_p_real(rd.tok[s.i]))
+    trems = sorted((s for s in L.syms if s.fam in ("bTrem", "fTrem") and s.i in rd.tok and
+                    _p_real(rd.tok[s.i]) >= TREM_REAL and _cls(rd, s.i) in ("bTrem", "fTrem")),
+                   key=lambda s: -_p_real(rd.tok[s.i]))
     out: dict[int, tuple[str, int]] = {}
     for t in trems:
         x0, y0, x1, y1 = t.box
@@ -537,11 +545,14 @@ def _tremolo_notes(rd: Reading) -> dict[int, tuple[str, int]]:
         def root(h):
             return rd.tok[h.i].get("chord", 0.0) > 0.5          # a chord member: its root first
 
-        if kind == "bTrem":
+        def single(over):
             near = [((root(h), abs(h.cx - t.cx) / sp + 0.2 * gap(h)), h) for h in free
-                    if x0 - 0.5 * sp <= h.box[2] and h.box[0] <= x1 + 0.5 * sp and gap(h) <= TREM_REACH[kind]]
+                    if over(h) and gap(h) <= TREM_REACH["bTrem"]]
             if near:
                 out[min(near, key=lambda c: c[0])[1].i] = ("single", t.i)
+
+        if kind == "bTrem":
+            single(lambda h: x0 - 0.5 * sp <= h.box[2] and h.box[0] <= x1 + 0.5 * sp)
             continue
 
         def ends(x, left):
@@ -553,6 +564,8 @@ def _tremolo_notes(rd: Reading) -> dict[int, tuple[str, int]]:
         if pairs:
             _, a, z = min(pairs, key=lambda c: c[0])
             out[a.i], out[z.i] = ("start", t.i), ("stop", t.i)
+        else:               # no pair: strokes over one head read as beams (a whole note's tremolo), a bTrem
+            single(lambda h: h.box[0] - 0.5 * sp <= t.cx <= h.box[2] + 0.5 * sp)
     return out
 
 
@@ -613,9 +626,23 @@ def _trem_strokes(mask, kind: str, box, head, stem_dir: str, typ: str, sp: float
     return _ink_strokes(mask, xs, y0 - 0.3 * sp, y1 + 0.3 * sp, sp, skip)
 
 
+def _box_strokes(box, sp: float) -> int:
+    """The strokes a bTrem's box is tall enough for (TREM_BOX_BASE, TREM_BOX_STEP), 1 to TREM_MAX."""
+    h = (box[3] - box[1]) / sp
+    return max(1, min(TREM_MAX, round((h - TREM_BOX_BASE) / TREM_BOX_STEP)))
+
+
+def _btrem_strokes(ink: int, box: int) -> int:
+    """A bTrem's strokes from the ink's count and the box's: the ink's within one stroke of the box's, else the box's."""
+    return ink if ink and abs(ink - box) <= 1 else box
+
+
 def _count_tremolos(rd: Reading, built: list, mask) -> None:
-    """Every tremolo's strokes read off the ink (_trem_strokes, TREM_MAX at most), or _trem_default where the page
-    does not show them (or there is no page). Both notes of an fTrem get its count."""
+    """Every tremolo's strokes read off the ink (_trem_strokes, TREM_MAX at most). A bTrem's ink count stands where
+    its box's height (_box_strokes) agrees within one stroke, else the box's count stands (on a coarse scan a stem
+    or a head that runs into the strokes reads as more of them); where the ink shows none, the box's count, and for
+    an fTrem _trem_default. Both notes of an fTrem get its count. A bTrem the detector called an fTrem (_tremolo_notes:
+    one head under it) is read as beams are, through its middle."""
     L = rd.layout
     evs = [e for measures in built for m in measures for st in m["staves"] if st is not None
            for vv in st["voices"].values() for e in vv if e.trem_kind and e.trem_si >= 0 and e.si >= 0]
@@ -626,14 +653,18 @@ def _count_tremolos(rd: Reading, built: list, mask) -> None:
         s = L.syms[e.trem_si]
         k = L.syms[e.si].staff                            # the note's staff (the tremolo's box may lie by the next)
         sp = L.staves[k].sp
+        strokes = _cls(rd, e.trem_si) == "bTrem"           # strokes on a stem; else beams (an fTrem's, or over a head)
+        how = e.trem_kind if strokes else "start"
         n = 0
         if mask is not None:
             h = L.syms[e.si].box
             skip = [(o.box[1], o.box[3]) for o in L.syms
                     if o.fam in ("beam", "flag") and o.staff == k and _real(rd, o.i) and
-                    o.box[0] <= h[2] + 0.4 * sp and o.box[2] >= h[0] - 0.4 * sp] if e.trem_kind == "single" else []
-            n = _trem_strokes(mask, e.trem_kind, s.box, h, e.stem, e.typ, sp, skip)
-        found[e.trem_si] = min(TREM_MAX, n) if n else _trem_default(e)
+                    o.box[0] <= h[2] + 0.4 * sp and o.box[2] >= h[0] - 0.4 * sp] if how == "single" else []
+            n = min(TREM_MAX, _trem_strokes(mask, how, s.box, h, e.stem, e.typ, sp, skip))
+        if strokes:
+            n = _btrem_strokes(n, _box_strokes(s.box, sp))
+        found[e.trem_si] = n or _trem_default(e)
     for e in evs:
         e.trem = found.get(e.trem_si, _trem_default(e))
 
