@@ -124,6 +124,7 @@ one) gives the parts their instrument names more often and the page a cleaner ti
 | Environment variable | What it does |
 |---|---|
 | `COPISTERIA_DETECTOR` | `28m` (default) or `2m`, or a detector checkpoint of the same 270 classes; `--detector` sets it |
+| `COPISTERIA_TREMOLO_DETECTOR` | A detector checkpoint the tremolo abbreviations (bTrem, fTrem) are taken from, every other symbol staying the main detector's (e.g. a fine-tune from `scripts/finetune-tremolo.sh`); `--tremolo-detector` sets it |
 | `COPISTERIA_ONSET` | `1` (default): notes at the onsets the model reads and rhythm decoded per voice; `0`: the read durations one after another |
 | `COPISTERIA_ONSET_P` | The onset confidence a note needs to be placed at its own onset (default 0.6) |
 | `COPISTERIA_RHYTHM` | `1` (default): durations and tuplets decoded jointly per voice; `0`: onsets only |
