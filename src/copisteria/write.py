@@ -633,6 +633,15 @@ def _box_strokes(box, sp: float) -> int:
     return max(1, min(TREM_MAX, round((h - TREM_BOX_BASE) / TREM_BOX_STEP)))
 
 
+def _page_sp(L, sp: float) -> float:
+    """The page's staff space for a box measured in staff spaces: the staves' median, one staff's own estimate being
+    noisier (6.75 to 7.4 px across one scan's staves of one size); a staff that differs by more than 15% keeps its
+    own (a cue or ossia staff is smaller)."""
+    sps = sorted(st.sp for st in L.staves if st.sp)
+    med = sps[len(sps) // 2] if sps else sp
+    return med if abs(sp - med) <= 0.15 * med else sp
+
+
 def _btrem_strokes(ink: int, box: int) -> int:
     """A bTrem's strokes from the ink's count and the box's. The ink errs by too many (a stem, a head or a ledger line
     run into the strokes, on a scan's coarse pixels), so it stands only at the box's count or one fewer."""
@@ -664,7 +673,7 @@ def _count_tremolos(rd: Reading, built: list, mask) -> None:
                     o.box[0] <= h[2] + 0.4 * sp and o.box[2] >= h[0] - 0.4 * sp] if how == "single" else []
             n = min(TREM_MAX, _trem_strokes(mask, how, s.box, h, e.stem, e.typ, sp, skip))
         if strokes:
-            n = _btrem_strokes(n, _box_strokes(s.box, sp))
+            n = _btrem_strokes(n, _box_strokes(s.box, _page_sp(L, sp)))
         found[e.trem_si] = n or _trem_default(e)
     for e in evs:
         e.trem = found.get(e.trem_si, _trem_default(e))
