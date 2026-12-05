@@ -6,7 +6,7 @@
   from a second detector, read at the main one's size, and every other symbol from the main detector. A fine-tune on
   synthetic pages finds the tremolos but drifts on other classes (copista-28m-trem lost confidence in measure boxes on
   a scan, enough to merge two systems); this way only its tremolos reach the page.
-- Writer, tremolos: a bTrem's ink count stands only within one stroke of what its box's height holds, else the box's
+- Writer, tremolos: a bTrem's ink count stands only at what its box's height holds or one fewer, else the box's
   (on a coarse scan a stem run into the strokes read as five); at most four strokes; an fTrem with no second note,
   over one head, is a bTrem (a whole note's strokes look like floating beams); a tremolo needs the detector's
   confidence 0.35, not 0.5 (real strokes on a scan came out at 0.4-0.6).

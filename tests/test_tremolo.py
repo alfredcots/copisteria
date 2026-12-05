@@ -67,10 +67,12 @@ def _page(strokes, stem_x=85):
 
 
 def test_the_strokes_are_counted_on_the_page():
-    dets = staff_row(100, [0, 200]) + [det("meterSig_4_4", (10, 100, 20, 140)), _head(80),
-                                      det("bTrem", (78, 82, 93, 101))]
-    for strokes, n in (([(86, 91)], "1"), ([(84, 89), (92, 97)], "2"), ([(81, 86), (88, 93), (95, 100)], "3"),
-                       ([(84, 97)], "2")):                           # two strokes run together
+    base = staff_row(100, [0, 200]) + [det("meterSig_4_4", (10, 100, 20, 140)), _head(80)]
+    for top, strokes, n in ((84, [(86, 91)], "1"), (82, [(84, 89), (92, 97)], "2"),
+                            (76, [(81, 86), (88, 93), (95, 100)], "3"),
+                            (82, [(84, 97)], "2"),                  # two strokes run together
+                            (76, [(84, 89), (92, 97)], "2")):      # a box tall for three, the ink shows two
+        dets = base + [det("bTrem", (78, top, 93, 101))]
         assert _tremolos(_write(dets, image=_page(strokes))) == [("single", n)]
 
 
@@ -110,10 +112,11 @@ def test_a_cut_that_leaves_one_note_of_an_ftrem_drops_the_tremolo():
 
 
 def test_a_btrems_box_checks_the_ink():
-    assert [write._box_strokes((0, 0, 10, h), 10) for h in (10, 17, 24, 31, 60)] == [1, 2, 3, 4, 4]
-    assert write._btrem_strokes(5, 3) == 3          # a stem run into the strokes on a coarse scan: the box's count
-    assert write._btrem_strokes(4, 3) == 4 and write._btrem_strokes(2, 3) == 2      # within one: the ink's
-    assert write._btrem_strokes(0, 2) == 2          # no ink seen: the box's
+    # Verovio's glyphs (1.0, 1.7, 2.4 staff spaces) and a 1909 Durand scan's (2.1 for two, 2.6-3.1 three, 3.4 four)
+    assert [write._box_strokes((0, 0, 10, h), 10) for h in (10, 17, 24, 21, 26, 31, 34, 60)] == [1, 2, 3, 2, 3, 3, 4, 4]
+    assert write._btrem_strokes(4, 3) == 3 and write._btrem_strokes(5, 3) == 3     # more than the box: the box's
+    assert write._btrem_strokes(2, 3) == 2 and write._btrem_strokes(3, 3) == 3     # the box's or one fewer: the ink's
+    assert write._btrem_strokes(1, 3) == 3 and write._btrem_strokes(0, 2) == 2     # else, or none seen: the box's
 
 
 def test_a_lone_ftrem_over_a_head_is_a_single_tremolo():

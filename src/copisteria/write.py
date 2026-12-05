@@ -72,9 +72,10 @@ FTREM_TUP = "2/1"               # the two notes of an fTrem: written as time-mod
 TREM_STROKE = 0.28              # the least a stroke is thick on a column, in staff spaces (staff lines are thinner)
 TREM_PERIOD = 0.75              # a stroke and the gap after it, in staff spaces (strokes that run together are split)
 TREM_MAX = 4
-# a bTrem's box is (TREM_BOX_BASE + TREM_BOX_STEP * strokes) staff spaces tall (Verovio's SMuFL glyphs, the boxes the
-# detector learnt: 1.0, 1.7, 2.4, 3.1 for one to four strokes)
-TREM_BOX_BASE, TREM_BOX_STEP = 0.3, 0.7
+# a bTrem's box is about (TREM_BOX_BASE + TREM_BOX_STEP * strokes) staff spaces tall: between Verovio's SMuFL glyphs
+# (the boxes the detector learnt: 1.0, 1.7, 2.4 for one to three strokes) and a scan's engraving, whose slanted
+# strokes stand taller (Durand 1909: 2.0-2.1 for two, 2.6-3.1 for three, 3.2-3.4 for four)
+TREM_BOX_BASE, TREM_BOX_STEP = 0.35, 0.8
 # the detector's confidence a tremolo needs (below REAL: on a scan the strokes come out at 0.4-0.6 where they are
 # real, the false ones on runs of beams at under 0.2)
 TREM_REAL = 0.35
@@ -633,15 +634,15 @@ def _box_strokes(box, sp: float) -> int:
 
 
 def _btrem_strokes(ink: int, box: int) -> int:
-    """A bTrem's strokes from the ink's count and the box's: the ink's within one stroke of the box's, else the box's."""
-    return ink if ink and abs(ink - box) <= 1 else box
+    """A bTrem's strokes from the ink's count and the box's. The ink errs by too many (a stem, a head or a ledger line
+    run into the strokes, on a scan's coarse pixels), so it stands only at the box's count or one fewer."""
+    return ink if box - 1 <= ink <= box else box
 
 
 def _count_tremolos(rd: Reading, built: list, mask) -> None:
-    """Every tremolo's strokes read off the ink (_trem_strokes, TREM_MAX at most). A bTrem's ink count stands where
-    its box's height (_box_strokes) agrees within one stroke, else the box's count stands (on a coarse scan a stem
-    or a head that runs into the strokes reads as more of them); where the ink shows none, the box's count, and for
-    an fTrem _trem_default. Both notes of an fTrem get its count. A bTrem the detector called an fTrem (_tremolo_notes:
+    """Every tremolo's strokes read off the ink (_trem_strokes, TREM_MAX at most). A bTrem's ink count is checked
+    against its box's height (_box_strokes, _btrem_strokes); where the ink shows none, the box's count, and for an
+    fTrem _trem_default. Both notes of an fTrem get its count. A bTrem the detector called an fTrem (_tremolo_notes:
     one head under it) is read as beams are, through its middle."""
     L = rd.layout
     evs = [e for measures in built for m in measures for st in m["staves"] if st is not None
